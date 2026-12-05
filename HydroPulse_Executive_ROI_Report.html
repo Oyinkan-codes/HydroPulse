@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>HydroPulse Executive CIP Shadow Audit Report</title>
+<style>
+  body { font-family: 'Segoe UI', Arial, sans-serif; color: #1e293b; max-width: 900px; margin: 30px auto; padding: 20px; line-height: 1.5; }
+  .header { background: linear-gradient(135deg, #0f172a, #0284c7); color: white; padding: 28px; border-radius: 10px; }
+  .header h1 { margin: 0 0 6px 0; font-size: 26px; }
+  .header p { margin: 0; opacity: 0.9; font-size: 14px; }
+  .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin: 24px 0; }
+  .kpi { background: #f8fafc; border: 1px solid #e2e8f0; border-top: 4px solid #0284c7; padding: 16px; border-radius: 8px; }
+  .kpi .val { font-size: 22px; font-weight: 700; color: #0f172a; }
+  .kpi .lbl { font-size: 12px; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px; }
+  .kpi .sub { font-size: 12px; color: #059669; font-weight: 600; margin-top: 4px; }
+  h2 { color: #0f172a; border-bottom: 2px solid #e2e8f0; padding-bottom: 6px; margin-top: 28px; font-size: 18px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 13px; }
+  th { background: #0f172a; color: white; text-align: left; padding: 10px; }
+  td { padding: 10px; border-bottom: 1px solid #e2e8f0; }
+  tr:nth-child(even) { background: #f8fafc; }
+  .callout { background: #ecfdf5; border-left: 4px solid #10b981; padding: 14px 18px; border-radius: 6px; margin: 20px 0; }
+  .footer { margin-top: 32px; font-size: 12px; color: #64748b; text-align: center; border-top: 1px solid #e2e8f0; padding-top: 12px; }
+  @media print { body { margin: 0; padding: 10px; } }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1>💧 HydroPulse — Closed-Loop CIP Shadow Audit Report</h1>
+  <p><strong>Facility Scope:</strong> Benchmark Brewery Facility (Diversey/Guinness CIP Regime) | <strong>Cycles Audited:</strong> 300 | <strong>Date:</strong> December 05, 2026</p>
+</div>
+
+<div class="kpi-grid">
+  <div class="kpi">
+    <div class="lbl">60-Day Savings Found</div>
+    <div class="val">$30,287</div>
+    <div class="sub">₦46,944,645 | ~$181,721/yr</div>
+  </div>
+  <div class="kpi">
+    <div class="lbl">Caustic Soda Saved</div>
+    <div class="val">5,432 kg</div>
+    <div class="sub">Value: $9,778</div>
+  </div>
+  <div class="kpi">
+    <div class="lbl">Treated Water Saved</div>
+    <div class="val">726.2 m³</div>
+    <div class="sub">Value: $2,542</div>
+  </div>
+  <div class="kpi">
+    <div class="lbl">Tank Time Unlocked</div>
+    <div class="val">71.9 hrs</div>
+    <div class="sub">Zero Failed Swabs (ATP ≤ 16)</div>
+  </div>
+</div>
+
+<div class="callout">
+  <strong>Executive Engineering Finding:</strong> Rigid PLC timers and uncompensated chemical dosing caused Hot Caustic Return (HCUF) concentrations to drift up to <strong>3.84%</strong> (nearly 2x the 1.98% sanitary target) while extending final water rinses 5–9 minutes past clean-water conductivity stabilization. HydroPulse’s TACT Physics-AI model reclaims <strong>$30,286.87</strong> per 300 cycles with a strict Random Forest hygiene guardrail keeping predicted ATP swabs ≤ 16 RLU (well below the 20 RLU QA limit).
+</div>
+
+<h2>1. Circuit-by-Circuit Optimization Breakdown</h2>
+<table>
+  <thead>
+    <tr>
+      <th>CIP Circuit / Loop</th>
+      <th>Cycles</th>
+      <th>Dosed Conc. (Avg / Peak)</th>
+      <th>Caustic Saved</th>
+      <th>Rinse Water Saved</th>
+      <th>Vessel Time Saved</th>
+    </tr>
+  </thead>
+  <tbody>
+    
+        <tr>
+            <td><strong>Acid Return Loop (AUF - Conditioning)</strong></td>
+            <td>52</td>
+            <td>1.66% (Peak: 1.68%)</td>
+            <td>0.0 kg</td>
+            <td>109.5 m³</td>
+            <td>10.8 hrs</td>
+        </tr>
+        
+        <tr>
+            <td><strong>Acid Supply Loop (AF - Scale Passivation)</strong></td>
+            <td>54</td>
+            <td>1.92% (Peak: 2.00%)</td>
+            <td>187.0 kg</td>
+            <td>110.0 m³</td>
+            <td>12.0 hrs</td>
+        </tr>
+        
+        <tr>
+            <td><strong>Cold Caustic Return (CCUF - Filtration)</strong></td>
+            <td>40</td>
+            <td>1.96% (Peak: 2.12%)</td>
+            <td>263.8 kg</td>
+            <td>101.7 m³</td>
+            <td>10.0 hrs</td>
+        </tr>
+        
+        <tr>
+            <td><strong>Cold Caustic Supply (CCF - Bright Beer)</strong></td>
+            <td>56</td>
+            <td>2.30% (Peak: 2.50%)</td>
+            <td>1,181.0 kg</td>
+            <td>134.4 m³</td>
+            <td>14.7 hrs</td>
+        </tr>
+        
+        <tr>
+            <td><strong>Hot Caustic Return (HCUF - Fermenters)</strong></td>
+            <td>46</td>
+            <td>2.84% (Peak: 3.80%)</td>
+            <td>3,006.4 kg</td>
+            <td>132.4 m³</td>
+            <td>11.4 hrs</td>
+        </tr>
+        
+        <tr>
+            <td><strong>Hot Caustic Supply (HCF - Brewhouse)</strong></td>
+            <td>52</td>
+            <td>2.09% (Peak: 2.34%)</td>
+            <td>794.2 kg</td>
+            <td>138.2 m³</td>
+            <td>12.9 hrs</td>
+        </tr>
+        
+  </tbody>
+</table>
+
+<h2>2. Two-Phase Closed-Loop Deployment Roadmap</h2>
+<table>
+  <thead>
+    <tr>
+      <th>Deployment Phase</th>
+      <th>Technical Scope</th>
+      <th>CapEx / PLC Risk</th>
+      <th>Expected Impact</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>Phase 1: Read-Only AI Software</strong></td>
+      <td>Connects to existing SCADA/PLC historian (conductivity, temp, flow) to dynamically trigger optimal rinse & wash endpoints.</td>
+      <td>Zero hardware CapEx; zero live PLC overwrite during shadow validation.</td>
+      <td>15%–25% water & caustic reduction + 70+ vessel hours unlocked per 300 cycles.</td>
+    </tr>
+    <tr>
+      <td><strong>Phase 2: Membrane Recovery Skid</strong></td>
+      <td>Modular polymeric nanofiltration skid routes spent HCUF/CCUF caustic return to strip organic COD soil and recover 80%+ active NaOH.</td>
+      <td>Bolt-on skid retrofit; &lt;14-month payback from chemical &amp; ETP effluent savings.</td>
+      <td>80%+ closed-loop chemical reuse &amp; near-zero high-pH wastewater discharge.</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="footer">
+  Generated by <strong>HydroPulse Physics-AI Engine</strong> • Confidential Engineering &amp; Investor Benchmark • Press <strong>Ctrl + P</strong> in your browser to save as PDF.
+</div>
+
+</body>
+</html>
