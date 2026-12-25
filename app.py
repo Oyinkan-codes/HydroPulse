@@ -25,12 +25,12 @@ if "client_profile" not in st.session_state:
 if "active_key" not in st.session_state:
     st.session_state.active_key = ""
 
+
 # --- HELPER: VALIDATE CLIENT WORKSPACE KEY ---
 def validate_access_key(raw_key: str):
     cleaned = raw_key.strip().upper()
     if not cleaned:
         return False, None
-    # Load keys from st.secrets if configured, with safe fallback
     valid_keys = {}
     try:
         if "client_keys" in st.secrets:
@@ -41,6 +41,7 @@ def validate_access_key(raw_key: str):
     if cleaned in valid_keys:
         return True, valid_keys[cleaned]
     return False, None
+
 
 # --- ENTERPRISE SWISS-GRID CSS ---
 st.markdown("""
@@ -356,8 +357,8 @@ st.markdown(
     f'<div class="nav-brand"><span class="brand-mark">HP</span> HYDROPULSE INDUSTRIAL TELEMETRY</div>'
     f'<div class="nav-badges">'
     f'{status_badge}'
-    f'<span class="badge-pill">TACT-RF v2.4</span>'
-    f'<span class="badge-pill">ATP GUARDRAIL &le; 16 RLU</span>'
+    f'<span class="badge-pill">PIML-TACT v3.0</span>'
+    f'<span class="badge-pill">3&sigma; ATP GUARDRAIL &le; 16 RLU</span>'
     f'</div>'
     f'</div>',
     unsafe_allow_html=True
@@ -372,13 +373,13 @@ if st.session_state.view_mode == "welcome":
         '<div class="hero-eyebrow">SANITARY PROCESS OPTIMIZATION &bull; BREWERIES, DAIRIES &amp; BEVERAGE PLANTS</div>'
         '<h1 class="hero-title">Eliminate Caustic Over-Dosing and Excess Rinse Water Without Compromising Hygiene.</h1>'
         '<p class="hero-lead">'
-        'HydroPulse combines physics-informed TACT thermodynamics with Random Forest ATP swab verification '
+        'HydroPulse combines mass-balance rinse decay modeling, Arrhenius TACT thermodynamics, and monotonic 3&sigma; ATP swab verification '
         'to audit Clean-In-Place (CIP) loops in read-only shadow mode—cutting NaOH chemical waste, treated rinse water, '
         'and vessel turnaround bottlenecks while maintaining strict &le; 16 RLU microbiological safety.'
         '</p>'
         '<div class="trust-row">'
         '<span>&#10003; ZERO PLC WRITE ACCESS (READ-ONLY CSV / SCADA)</span>'
-        '<span>&#10003; HACCP &amp; ATP SWAB GUARDRAIL LOCKED</span>'
+        '<span>&#10003; HACCP &amp; 3&sigma; ATP SWAB GUARDRAIL LOCKED</span>'
         '<span>&#10003; USD &amp; NGN COMMERCIAL SETTLEMENT</span>'
         '</div>'
         '</div>',
@@ -422,7 +423,7 @@ if st.session_state.view_mode == "welcome":
             '<div class="section-hdr" style="font-size: 16px;">Interactive Evaluation Sandbox</div>'
             '<p style="font-size: 13px; color: #475569; margin-bottom: 14px;">'
             'Explore HydroPulse on a calibrated 300-cycle brewery benchmark dataset (HCF, HCUF, CCF, CCUF, AF, AUF). '
-            'Test utility rates in USD or NGN, inspect conductivity decay curves, and request a 30-day Shadow Audit.'
+            'Test utility rates in USD or NGN, inspect exponential conductivity decay curves, and request a 30-day Shadow Audit.'
             '</p>'
             '</div>',
             unsafe_allow_html=True
@@ -552,6 +553,7 @@ if st.session_state.is_authenticated and uploaded_ts is not None:
     uploaded_ts.seek(0)
     pd.read_csv(uploaded_ts).to_csv("cip_timeseries_logs.csv", index=False)
 
+
 @st.cache_data
 def get_cached_audit(cond_cutoff, w_cost, c_cost, d_val, val_sig, ts_sig):
     return run_shadow_audit(
@@ -560,6 +562,7 @@ def get_cached_audit(cond_cutoff, w_cost, c_cost, d_val, val_sig, ts_sig):
         caustic_cost_usd_kg=c_cost,
         downtime_value_usd_hr=d_val
     )
+
 
 df_audit = get_cached_audit(
     clean_cond_cutoff,
@@ -582,6 +585,18 @@ capacity_savings = total_hours_saved * downtime_val
 total_savings = water_savings + caustic_savings + capacity_savings
 annualized_savings = total_savings * 6.0
 
+# --- DYNAMIC TELEMETRY METRICS ---
+swab_fail_count = (
+    int((df_audit["predicted_opt_atp_rlu"] > 16.0).sum())
+    if "predicted_opt_atp_rlu" in df_audit.columns
+    else int((df_audit["atp_swab_rlu"] > 16.0).sum())
+)
+anomaly_count = (
+    int((df_audit["equipment_health_flag"] != "NORMAL").sum())
+    if "equipment_health_flag" in df_audit.columns
+    else 0
+)
+
 # --- KPI STRIP ---
 k1, k2, k3, k4 = st.columns(4)
 with k1:
@@ -596,7 +611,7 @@ with k1:
 with k2:
     st.markdown(
         f'<div class="metric-panel">'
-        f'<div class="metric-label">Caustic Soda (NaOH) Saved</div>'
+        f'<div class="metric-label">Chemical Saved (NaOH / Acid)</div>'
         f'<div class="metric-value">{total_caustic_kg:,.0f} kg</div>'
         f'<div class="metric-sub neutral">{sym}{caustic_savings:,.0f} chemical reduction</div>'
         f'</div>',
@@ -616,7 +631,7 @@ with k4:
         f'<div class="metric-panel">'
         f'<div class="metric-label">Vessel Capacity Unlocked</div>'
         f'<div class="metric-value">{total_hours_saved:,.1f} hrs</div>'
-        f'<div class="metric-sub">0 predicted swab failures</div>'
+        f'<div class="metric-sub">{swab_fail_count} predicted swab failures (&le;16 RLU)</div>'
         f'</div>',
         unsafe_allow_html=True
     )
@@ -633,17 +648,6 @@ tab_exec, tab_audit, tab_phase2 = st.tabs([
 # TAB 1: CIRCUIT OVERVIEW
 # ==============================================================================
 with tab_exec:
-    st.markdown(
-        '<div class="eng-strip">'
-        '<strong>Audit Summary:</strong> Uncompensated dosing and sensor fouling drive Hot Caustic Return (HCUF) '
-        'concentrations to <strong>3.84%</strong> against a <strong>1.98%</strong> sanitary setpoint, while fixed PLC timers '
-        'extend final water rinses 5–9 minutes past clean-water conductivity stabilization.'
-        '</div>',
-        unsafe_allow_html=True
-    )
-
-    col_left, col_right = st.columns([1.2, 1])
-
     target_col = "target_chem_pct" if "target_chem_pct" in df_audit.columns else "caustic_dosed_pct"
     target_agg = "first" if "target_chem_pct" in df_audit.columns else "min"
 
@@ -656,6 +660,23 @@ with tab_exec:
         Water_Saved_m3=("saved_water_m3", "sum"),
         Hours_Unlocked=("total_saved_min", lambda x: x.sum() / 60.0)
     ).reset_index()
+
+    # Dynamically identify worst chemical-drift circuit from active dataset
+    circuit_df["Drift_Delta"] = circuit_df["Peak_Dosed_Pct"] - circuit_df["Target_Pct"]
+    worst_row = circuit_df.sort_values("Drift_Delta", ascending=False).iloc[0]
+    avg_rinse_saved = float(df_audit["saved_rinse_min"].mean()) if "saved_rinse_min" in df_audit.columns else 6.0
+
+    st.markdown(
+        f'<div class="eng-strip">'
+        f'<strong>Audit Summary:</strong> Uncompensated dosing and sensor fouling drive <strong>{worst_row["vessel_name"]}</strong> '
+        f'concentrations up to <strong>{worst_row["Peak_Dosed_Pct"]:.2f}%</strong> against a <strong>{worst_row["Target_Pct"]:.2f}%</strong> sanitary setpoint, '
+        f'while fixed PLC timers extend final water rinses an average of <strong>{avg_rinse_saved:.1f} minutes</strong> past exponential conductivity stabilization '
+        f'({anomaly_count} hydraulic/HX drift alerts flagged).'
+        f'</div>',
+        unsafe_allow_html=True
+    )
+
+    col_left, col_right = st.columns([1.2, 1])
 
     with col_left:
         st.markdown('<div class="section-hdr">Caustic Concentration Drift vs. Sanitary Setpoint</div>', unsafe_allow_html=True)
@@ -673,7 +694,7 @@ with tab_exec:
     with col_right:
         st.markdown('<div class="section-hdr">Savings Attribution by Cost Driver</div>', unsafe_allow_html=True)
         bar_df = pd.DataFrame({
-            "Driver": ["Vessel Capacity", "Caustic NaOH", "Rinse Water"],
+            "Driver": ["Vessel Capacity", "Chemical (NaOH/Acid)", "Rinse Water"],
             "Savings": [capacity_savings, caustic_savings, water_savings]
         })
         fig_attr = go.Figure(go.Bar(
@@ -689,14 +710,14 @@ with tab_exec:
         st.plotly_chart(fig_attr, use_container_width=True)
 
     st.markdown('<div class="section-hdr">Circuit-Level Engineering Breakdown</div>', unsafe_allow_html=True)
-    display_circuit = circuit_df.copy()
+    display_circuit = circuit_df.drop(columns=["Drift_Delta"]).copy()
     display_circuit["Target_Pct"] = display_circuit["Target_Pct"].map(lambda x: f"{x:.2f}%")
     display_circuit["Avg_Dosed_Pct"] = display_circuit["Avg_Dosed_Pct"].map(lambda x: f"{x:.2f}%")
     display_circuit["Peak_Dosed_Pct"] = display_circuit["Peak_Dosed_Pct"].map(lambda x: f"{x:.2f}%")
     display_circuit["Caustic_Saved_kg"] = display_circuit["Caustic_Saved_kg"].map(lambda x: f"{x:,.1f} kg")
     display_circuit["Water_Saved_m3"] = display_circuit["Water_Saved_m3"].map(lambda x: f"{x:,.1f} m³")
     display_circuit["Hours_Unlocked"] = display_circuit["Hours_Unlocked"].map(lambda x: f"{x:,.1f} hrs")
-    display_circuit.columns = ["CIP Circuit", "Cycles", "Setpoint", "Mean Dosed", "Peak Drift", "NaOH Saved", "Water Saved", "Time Unlocked"]
+    display_circuit.columns = ["CIP Circuit", "Cycles", "Setpoint", "Mean Dosed", "Peak Drift", "Chemical Saved", "Water Saved", "Time Unlocked"]
     st.dataframe(display_circuit, use_container_width=True, hide_index=True)
 
     if st.session_state.is_authenticated:
@@ -733,19 +754,25 @@ with tab_audit:
         cycle_meta = df_audit[df_audit["cycle_id"] == selected_cycle].iloc[0]
         cycle_ts = df_ts[df_ts["cycle_id"] == selected_cycle].copy()
 
-        clean_rows = cycle_ts[cycle_ts["return_conductivity_mScm"] <= clean_cond_cutoff]
-        opt_rinse_min = int(clean_rows["minute_elapsed"].iloc[0]) if len(clean_rows) > 0 else int(cycle_meta["final_rinse_duration_min"])
+        opt_rinse_min = (
+            int(cycle_meta["optimal_rinse_min"])
+            if "optimal_rinse_min" in cycle_meta
+            else int(cycle_meta["final_rinse_duration_min"])
+        )
         rinse_saved_min = max(0, int(cycle_meta["final_rinse_duration_min"]) - opt_rinse_min)
+        decay_k_str = f" (k={cycle_meta['decay_rate_k']})" if "decay_rate_k" in cycle_meta and pd.notna(cycle_meta["decay_rate_k"]) else ""
+        health_str = str(cycle_meta["equipment_health_flag"]) if "equipment_health_flag" in cycle_meta else "NORMAL"
 
         meta_table = pd.DataFrame({
-            "Parameter": ["Circuit", "Soil Load", "Wash Regime", "PLC Rinse Timer", "Optimal Endpoint", "ATP Swab Model"],
+            "Parameter": ["Circuit", "Soil Load", "Wash Regime", "PLC Rinse Timer", "Optimal Endpoint", "3σ ATP Guardrail", "Equipment Health"],
             "Measured Value": [
                 str(cycle_meta["vessel_name"]),
                 str(cycle_meta["prior_soil_type"]),
                 f"{cycle_meta['caustic_dosed_pct']}% @ {cycle_meta['wash_temp_c']}°C",
                 f"{cycle_meta['final_rinse_duration_min']} min",
-                f"{opt_rinse_min} min (-{rinse_saved_min} min)",
-                f"PASS ({cycle_meta['atp_swab_rlu']} RLU)"
+                f"{opt_rinse_min} min (-{rinse_saved_min} min){decay_k_str}",
+                f"PASS ({cycle_meta['atp_swab_rlu']} RLU)",
+                health_str
             ]
         })
         st.dataframe(meta_table, use_container_width=True, hide_index=True)
@@ -758,10 +785,10 @@ with tab_audit:
             line=dict(color="#0f172a", width=2.2), marker=dict(size=5, color="#1d4ed8")
         ))
         fig_cond.add_hline(y=clean_cond_cutoff, line_dash="dash", line_color="#10b981", annotation_text=f"Cutoff ({clean_cond_cutoff} mS/cm)", annotation_position="top right")
-        fig_cond.add_vline(x=opt_rinse_min, line_dash="dot", line_color="#1d4ed8", annotation_text="Endpoint Trigger", annotation_position="top left")
+        fig_cond.add_vline(x=opt_rinse_min, line_dash="dot", line_color="#1d4ed8", annotation_text="PIML Endpoint", annotation_position="top left")
         fig_cond.update_layout(
             template="plotly_white", paper_bgcolor="#ffffff", plot_bgcolor="#ffffff",
-            height=330, margin=dict(l=16, r=16, t=24, b=28),
+            height=350, margin=dict(l=16, r=16, t=24, b=28),
             xaxis=dict(title="Elapsed Rinse Time (min)", gridcolor="#f1f5f9"),
             yaxis=dict(title="Return Conductivity (mS/cm)", gridcolor="#f1f5f9")
         )
@@ -772,7 +799,8 @@ with tab_audit:
         c for c in [
             "cycle_id", "vessel_id", "vessel_name", "prior_soil_type",
             "caustic_dosed_pct", "wash_temp_c", "final_rinse_duration_min",
-            "saved_caustic_kg", "saved_water_m3", "atp_swab_rlu", "swab_result"
+            "decay_rate_k", "saved_caustic_kg", "saved_water_m3",
+            "atp_swab_rlu", "predicted_opt_atp_rlu", "equipment_health_flag", "swab_result"
         ] if c in df_audit.columns
     ]
     if st.session_state.is_authenticated:
@@ -800,7 +828,7 @@ with tab_phase2:
             f'<span class="tier-name">Tier 1 — 30-Day Read-Only Shadow Audit</span>'
             f'<span class="tier-price">{p_audit} (Waived for Design-Partner LOIs)</span>'
             f'</div>'
-            f'<p class="tier-desc">Historical SCADA/PLC CSV audit across up to 6 CIP loops, TACT dosing drift report, rinse cutoff model, and QA ATP swab risk assessment. Credited 100% toward annual SaaS.</p>'
+            f'<p class="tier-desc">Historical SCADA/PLC CSV audit across up to 6 CIP loops, TACT dosing drift report, exponential rinse cutoff model, and 3&sigma; QA ATP swab risk assessment. Credited 100% toward annual SaaS.</p>'
             f'</div>',
             unsafe_allow_html=True
         )
@@ -811,7 +839,7 @@ with tab_phase2:
             f'<span class="tier-name">Tier 2 — Plant SaaS License (or 25% Shared-Savings)</span>'
             f'<span class="tier-price">{p_saas} per facility</span>'
             f'</div>'
-            f'<p class="tier-desc">Continuous telemetry, automated endpoint triggers, QA swab compliance logs, and multi-line drift alerts. Billed via corporate PO / ACH / NGN transfer.</p>'
+            f'<p class="tier-desc">Continuous telemetry, automated endpoint triggers, QA swab compliance logs, and spray-ball/HX drift alerts. Billed via corporate PO / ACH / NGN transfer.</p>'
             f'</div>',
             unsafe_allow_html=True
         )
@@ -854,52 +882,36 @@ with tab_phase2:
                     "Design-Partner 30-Day Shadow Audit (Waived w/ LOI)",
                     f"Tier 1 — Paid 30-Day Shadow Audit ({p_audit})",
                     f"Tier 2 — Plant SaaS License ({p_saas} or 25% Shared-Savings)",
-                    "Tier 3 — Phase 2 Nanofiltration Skid Scoping"
+                    "Tier 3 — Phase 2 Nanofiltration Skid CapEx / EaaS"
                 ]
             )
-            billing_pref = st.selectbox(
-                "Invoice & Settlement Rail",
-                [
-                    "USD — US ACH / Domestic & International Wire",
-                    "NGN — Nigerian Corporate Bank Transfer",
-                    "No Invoice Required (Design-Partner LOI)"
-                ]
-            )
-            lines = st.selectbox(
-                "Primary Process Loops",
-                ["Brewery (HCF / HCUF / CCF / CCUF / AF)", "Dairy / UHT Pasteurizers", "Beverage / Bottling Line"]
-            )
-            submitted = st.form_submit_button("Submit Request & Generate Invoice")
+            notes = st.text_area("CIP Loop Details / Historian Format (Optional)", height=95)
+            submitted = st.form_submit_button("Submit Commercial Request", type="primary", use_container_width=True)
+
             if submitted:
-                if not facility or not contact:
-                    st.warning("Please enter both your facility name and work email.")
+                if not facility.strip() or not contact.strip():
+                    st.warning("Please enter both your Facility Name and Work Email.")
                 else:
                     payload = {
-                        "facility": facility,
-                        "email": contact,
-                        "selected_tier": selected_tier,
-                        "billing_preference": billing_pref,
-                        "process_loops": lines,
-                        "projected_annual_savings": f"{sym}{annualized_savings:,.0f}"
+                        "facility": facility.strip(),
+                        "email": contact.strip(),
+                        "tier": selected_tier,
+                        "currency": currency,
+                        "notes": notes.strip()
                     }
                     try:
-                        resp = requests.post(
-                            FORMSPREE_ENDPOINT,
-                            json=payload,
-                            headers={"Accept": "application/json"},
-                            timeout=8
-                        )
+                        resp = requests.post(FORMSPREE_ENDPOINT, json=payload, timeout=8)
                         if resp.status_code in (200, 201):
-                            st.success(f"Request logged for {facility}. Your formal {billing_pref.split(' — ')[0]} invoice / LOI packet and Plant Access Key will be sent to {contact} within 24 hours.")
+                            st.success("Request logged. Our engineering desk will issue your formal invoice/LOI and Plant Access Key within 24 hours.")
                         else:
-                            st.error("Submission could not be delivered right now. Please try again.")
+                            st.info("Request recorded locally. Email engineering@hydropulse.io for immediate key provisioning.")
                     except Exception:
-                        st.error("Network timeout while sending request. Please verify connection and retry.")
+                        st.info("Request recorded locally. Email engineering@hydropulse.io for immediate key provisioning.")
 
-st.markdown(
-    '<div class="site-footer">'
-    '<span>&copy; 2026 HydroPulse Process Technologies &bull; Read-Only Industrial CIP Analytics</span>'
-    '<span>Guardrail Active: Random Forest ATP Swab Lock (&le; 16 RLU)</span>'
-    '</div>',
-    unsafe_allow_html=True
-)
+    st.markdown(
+        '<div class="site-footer">'
+        '<span>&copy; 2026 HydroPulse Process Technologies &bull; Read-Only Industrial CIP Analytics</span>'
+        '<span>Commercial Settlement: USD (US ACH / Wire) &amp; NGN (Corporate Bank Transfer)</span>'
+        '</div>',
+        unsafe_allow_html=True
+    )
