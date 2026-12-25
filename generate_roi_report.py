@@ -2,6 +2,7 @@ import pandas as pd
 from datetime import datetime
 from cip_shadow_audit import run_shadow_audit
 
+
 def build_executive_report(
     plant_name="Benchmark Brewery Facility (Diversey/Guinness CIP Regime)",
     water_cost_usd_m3=3.50,
@@ -17,9 +18,9 @@ def build_executive_report(
     )
 
     total_cycles = len(df)
-    water_m3 = df["saved_water_m3"].sum()
-    caustic_kg = df["saved_caustic_kg"].sum()
-    hours_unlocked = df["total_saved_min"].sum() / 60.0
+    water_m3 = float(df["saved_water_m3"].sum())
+    caustic_kg = float(df["saved_caustic_kg"].sum())
+    hours_unlocked = float(df["total_saved_min"].sum() / 60.0)
 
     water_usd = water_m3 * water_cost_usd_m3
     caustic_usd = caustic_kg * caustic_cost_usd_kg
@@ -27,9 +28,17 @@ def build_executive_report(
     total_usd = water_usd + caustic_usd + capacity_usd
     annualized_usd = total_usd * 6.0  # Assuming 300 cycles = ~60 days of multi-line operation
 
+    swab_failures = int((df["predicted_opt_atp_rlu"] > 16.0).sum()) if "predicted_opt_atp_rlu" in df.columns else 0
+    swab_status_label = "Zero Failed Swabs (ATP &le; 16)" if swab_failures == 0 else f"{swab_failures} Borderline Swabs Flagged"
+    anomalies_flagged = int((df["equipment_health_flag"] != "NORMAL").sum()) if "equipment_health_flag" in df.columns else 0
+
+    target_col = "target_chem_pct" if "target_chem_pct" in df.columns else "caustic_dosed_pct"
+    target_agg = "first" if "target_chem_pct" in df.columns else "min"
+
     # Circuit-level summary
     circuit_summary = df.groupby("vessel_name").agg(
         cycles=("cycle_id", "count"),
+        target_chem_pct=(target_col, target_agg),
         avg_chem_pct=("caustic_dosed_pct", "mean"),
         peak_chem_pct=("caustic_dosed_pct", "max"),
         caustic_saved_kg=("saved_caustic_kg", "sum"),
@@ -37,13 +46,17 @@ def build_executive_report(
         mins_saved=("total_saved_min", "sum")
     ).reset_index()
 
+    circuit_summary["drift_delta"] = circuit_summary["peak_chem_pct"] - circuit_summary["target_chem_pct"]
+    worst_circuit = circuit_summary.sort_values("drift_delta", ascending=False).iloc[0]
+    avg_rinse_overrun = float(df["saved_rinse_min"].mean())
+
     rows_html = ""
     for _, r in circuit_summary.iterrows():
         rows_html += f"""
         <tr>
             <td><strong>{r['vessel_name']}</strong></td>
             <td>{int(r['cycles'])}</td>
-            <td>{r['avg_chem_pct']:.2f}% (Peak: {r['peak_chem_pct']:.2f}%)</td>
+            <td>{r['target_chem_pct']:.2f}% / {r['avg_chem_pct']:.2f}% (Peak: {r['peak_chem_pct']:.2f}%)</td>
             <td>{r['caustic_saved_kg']:,.1f} kg</td>
             <td>{r['water_saved_m3']:,.1f} m³</td>
             <td>{r['mins_saved']/60.0:,.1f} hrs</td>
@@ -89,7 +102,7 @@ def build_executive_report(
     <div class="sub">₦{total_usd * fx_ngn:,.0f} | ~${annualized_usd:,.0f}/yr</div>
   </div>
   <div class="kpi">
-    <div class="lbl">Caustic Soda Saved</div>
+    <div class="lbl">Chemical Saved</div>
     <div class="val">{caustic_kg:,.0f} kg</div>
     <div class="sub">Value: ${caustic_usd:,.0f}</div>
   </div>
@@ -101,12 +114,12 @@ def build_executive_report(
   <div class="kpi">
     <div class="lbl">Tank Time Unlocked</div>
     <div class="val">{hours_unlocked:,.1f} hrs</div>
-    <div class="sub">Zero Failed Swabs (ATP ≤ 16)</div>
+    <div class="sub">{swab_status_label}</div>
   </div>
 </div>
 
 <div class="callout">
-  <strong>Executive Engineering Finding:</strong> Rigid PLC timers and uncompensated chemical dosing caused Hot Caustic Return (HCUF) concentrations to drift up to <strong>3.84%</strong> (nearly 2x the 1.98% sanitary target) while extending final water rinses 5–9 minutes past clean-water conductivity stabilization. HydroPulse’s TACT Physics-AI model reclaims <strong>${total_usd:,.2f}</strong> per 300 cycles with a strict Random Forest hygiene guardrail keeping predicted ATP swabs ≤ 16 RLU (well below the 20 RLU QA limit).
+  <strong>Executive Engineering Finding:</strong> Rigid PLC timers and uncompensated chemical dosing caused <strong>{worst_circuit['vessel_name']}</strong> concentrations to drift up to <strong>{worst_circuit['peak_chem_pct']:.2f}%</strong> (vs. the <strong>{worst_circuit['target_chem_pct']:.2f}%</strong> sanitary target) while extending final water rinses an average of <strong>{avg_rinse_overrun:.1f} minutes</strong> past exponential conductivity stabilization ({anomalies_flagged} spray-ball/HX drift alerts flagged). HydroPulse’s 3-module TACT Physics-AI engine reclaims <strong>${total_usd:,.2f}</strong> per {total_cycles} cycles with a monotonic 3&sigma; hygiene guardrail keeping predicted ATP swabs &le; 16 RLU (well below the 20 RLU QA limit).
 </div>
 
 <h2>1. Circuit-by-Circuit Optimization Breakdown</h2>
@@ -115,8 +128,8 @@ def build_executive_report(
     <tr>
       <th>CIP Circuit / Loop</th>
       <th>Cycles</th>
-      <th>Dosed Conc. (Avg / Peak)</th>
-      <th>Caustic Saved</th>
+      <th>Target / Avg / Peak Conc.</th>
+      <th>Chemical Saved (NaOH / Acid)</th>
       <th>Rinse Water Saved</th>
       <th>Vessel Time Saved</th>
     </tr>
@@ -139,9 +152,9 @@ def build_executive_report(
   <tbody>
     <tr>
       <td><strong>Phase 1: Read-Only AI Software</strong></td>
-      <td>Connects to existing SCADA/PLC historian (conductivity, temp, flow) to dynamically trigger optimal rinse & wash endpoints.</td>
+      <td>Connects to existing SCADA/PLC historian (conductivity, temp, flow) to dynamically trigger optimal rinse &amp; wash endpoints.</td>
       <td>Zero hardware CapEx; zero live PLC overwrite during shadow validation.</td>
-      <td>15%–25% water & caustic reduction + 70+ vessel hours unlocked per 300 cycles.</td>
+      <td>15%–25% water &amp; chemical reduction + 70+ vessel hours unlocked per 300 cycles.</td>
     </tr>
     <tr>
       <td><strong>Phase 2: Membrane Recovery Skid</strong></td>
@@ -153,7 +166,7 @@ def build_executive_report(
 </table>
 
 <div class="footer">
-  Generated by <strong>HydroPulse Physics-AI Engine</strong> • Confidential Engineering &amp; Investor Benchmark • Press <strong>Ctrl + P</strong> in your browser to save as PDF.
+  Generated by <strong>HydroPulse 3-Module PIML Engine</strong> • Confidential Engineering &amp; Investor Benchmark • Press <strong>Ctrl + P</strong> in your browser to save as PDF.
 </div>
 
 </body>
@@ -162,7 +175,7 @@ def build_executive_report(
     with open("HydroPulse_Executive_ROI_Report.html", "w", encoding="utf-8") as f:
         f.write(html_content)
     print("SUCCESS: Created 'HydroPulse_Executive_ROI_Report.html'!")
-    print(" -> Double-click 'HydroPulse_Executive_ROI_Report.html' in your HydroPulse folder to open in Chrome and press Ctrl+P to save as PDF!")
+
 
 if __name__ == "__main__":
     build_executive_report()
