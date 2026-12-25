@@ -373,7 +373,7 @@ st.markdown(
 if st.session_state.view_mode == "welcome":
     st.markdown(
         '<div class="hero-card">'
-        '<div class="hero-eyebrow">SANITARY PROCESS OPTIMIZATION &bull; BREWERIES, DAIRIES &amp; BEVERAGE PLANTS</div>'
+        '<div class="hero-eyebrow">SANITARY PROCESS OPTIMIZATION &bull; BREWERIES, DAIRIES &amp; PHARMACEUTICAL PLANTS</div>'
         '<h1 class="hero-title">Eliminate Caustic Over-Dosing and Excess Rinse Water Without Compromising Hygiene.</h1>'
         '<p class="hero-lead">'
         'HydroPulse combines mass-balance rinse decay modeling, Arrhenius TACT thermodynamics, and monotonic 3&sigma; ATP swab verification '
@@ -406,7 +406,7 @@ if st.session_state.view_mode == "welcome":
             key_input = st.text_input(
                 "Plant Access Key",
                 type="password",
-                placeholder="e.g., HP-PILOT-01"
+                placeholder="e.g., HP-PHARMA-LAGOS"
             )
             login_btn = st.form_submit_button("Sign In to Licensed Workspace", use_container_width=True)
             if login_btn:
@@ -425,8 +425,8 @@ if st.session_state.view_mode == "welcome":
             '<div class="sandbox-card">'
             '<div class="section-hdr" style="font-size: 16px;">Interactive Evaluation Sandbox</div>'
             '<p style="font-size: 13px; color: #475569; margin-bottom: 14px;">'
-            'Explore HydroPulse on calibrated brewery CIP telemetry (HCF, HCUF, CCF, CCUF, AF, AUF). '
-            'Test utility rates in USD or NGN, inspect exponential conductivity decay curves, and request a 30-day Shadow Audit.'
+            'Explore HydroPulse on calibrated CIP telemetry (HCF, HCUF, CCF, CCUF, AF, AUF). '
+            'Test utility rates in USD or NGN, inspect exponential conductivity decay curves, and request a 25-day Shadow Audit.'
             '</p>'
             '</div>',
             unsafe_allow_html=True
@@ -442,7 +442,7 @@ if st.session_state.view_mode == "welcome":
         st.markdown(
             '<div class="metric-panel">'
             '<div class="metric-label">Step 1 — Read-Only Shadow Audit</div>'
-            '<div class="metric-value" style="font-size: 20px;">1-Day to 30-Day CSV Audit</div>'
+            '<div class="metric-value" style="font-size: 20px;">25-Day CSV Audit</div>'
             '<div class="metric-sub neutral">Zero hardware or downtime required</div>'
             '</div>',
             unsafe_allow_html=True
@@ -754,7 +754,7 @@ with tab_exec:
         st.markdown(
             '<div class="lock-banner">'
             '<strong>🔒 Full Audit Export &amp; Custom Plant CSV Upload Locked:</strong> '
-            'You are viewing the public sandbox. Request a 30-day Shadow Audit or Pilot LOI under '
+            'You are viewing the public sandbox. Request a 25-day Shadow Audit or Pilot LOI under '
             '<strong>Commercial Licensing &amp; Pilot</strong> to receive your Plant Access Key.'
             '</div>',
             unsafe_allow_html=True
@@ -805,7 +805,6 @@ with tab_audit:
                 line=dict(color="#0f172a", width=2.2), marker=dict(size=5, color="#1d4ed8")
             ))
         else:
-            # Synthesize visual curve if user uploaded batch CSV without time-series rows
             t_grid = np.arange(0, int(cycle_meta["final_rinse_duration_min"]) + 1)
             c0 = float(cycle_meta["caustic_dosed_pct"]) * 38.0
             c_grid = np.maximum(0.45, 0.45 + (c0 - 0.45) * np.exp(-0.68 * t_grid))
@@ -850,100 +849,49 @@ with tab_phase2:
     with p1:
         st.markdown('<div class="section-hdr">Commercial Deployment Tiers (USD ACH/Wire & Localized NGN)</div>', unsafe_allow_html=True)
 
-        p_audit = "₦950,000" if currency == "NGN (₦)" else "$2,500"
-        p_saas = "₦1,250,000/mo" if currency == "NGN (₦)" else "$1,950/mo"
+        p_audit = "₦950,000" if currency == "NGN (₦)" else "$1,500"
+        p_saas = "₦1,500,000/mo" if currency == "NGN (₦)" else "$1,950/mo"
         p_skid = "₦65,000,000" if currency == "NGN (₦)" else "$85,000"
 
         st.markdown(
             f'<div class="tier-card featured">'
             f'<div class="tier-header">'
-            f'<span class="tier-name">Tier 1 — 30-Day Read-Only Shadow Audit</span>'
+            f'<span class="tier-name">Tier 1 — 25-Day Read-Only Shadow Audit</span>'
             f'<span class="tier-price">{p_audit} (Waived for Design-Partner LOIs)</span>'
             f'</div>'
-            f'<p class="tier-desc">Historical SCADA/PLC CSV audit across up to 6 CIP loops, TACT dosing drift report, exponential rinse cutoff model, and 3&sigma; QA ATP swab risk assessment. Credited 100% toward annual SaaS.</p>'
-            f'</div>',
-            unsafe_allow_html=True
-        )
+            f'<p class="tier-desc">'
+            f'Historical SCADA/PLC CSV audit across up to 6 CIP loops, TACT dosing drift report, '
+            f'exponential rinse cutoff model, and 3&sigma; QA ATP swab risk assessment. Credited 100% toward annual SaaS.'
+            f'</p>'
+            f'</div>'
 
-        st.markdown(
             f'<div class="tier-card">'
             f'<div class="tier-header">'
             f'<span class="tier-name">Tier 2 — Plant SaaS License (or 25% Shared-Savings)</span>'
             f'<span class="tier-price">{p_saas} per facility</span>'
             f'</div>'
-            f'<p class="tier-desc">Continuous telemetry, automated endpoint triggers, QA swab compliance logs, and spray-ball/HX drift alerts. Billed via corporate PO / ACH / NGN transfer.</p>'
-            f'</div>',
-            unsafe_allow_html=True
-        )
+            f'<p class="tier-desc">'
+            f'Continuous telemetry, automated endpoint triggers, QA swab compliance logs, and spray-ball/HX '
+            f'drift alerts. Billed via corporate PO / ACH / NGN transfer.'
+            f'</p>'
+            f'</div>'
 
-        st.markdown(
             f'<div class="tier-card">'
             f'<div class="tier-header">'
             f'<span class="tier-name">Tier 3 — Phase 2 Polymeric Nanofiltration Skid</span>'
             f'<span class="tier-price">{p_skid} CapEx (or EaaS Lease)</span>'
             f'</div>'
-            f'<p class="tier-desc">Bolt-on membrane caustic recovery skid for HCUF/CCUF loops—reclaiming active NaOH permeate and cutting ETP neutralization acid consumption by ~75%.</p>'
-            f'</div>',
-            unsafe_allow_html=True
-        )
-
-        st.markdown('<div class="section-hdr" style="margin-top: 16px;">Phase 2 Membrane Recovery Simulator</div>', unsafe_allow_html=True)
-        recovery_rate = st.slider("Membrane Permeate Recovery Rate (%)", 65, 90, 82)
-        annual_spent_caustic_kg = (total_caustic_kg / span_days) * 365.0 * 2.4
-        reclaimed_skid_kg = annual_spent_caustic_kg * (recovery_rate / 100.0)
-        reclaimed_skid_val = reclaimed_skid_kg * caustic_cost
-
-        st.markdown(
-            f'<div class="metric-panel">'
-            f'<div class="metric-label">Projected Annualized Phase 2 Caustic Recovery</div>'
-            f'<div class="metric-value">{sym}{reclaimed_skid_val:,.0f} / yr</div>'
-            f'<div class="metric-sub">{reclaimed_skid_kg:,.0f} kg/yr NaOH reclaimed &bull; ~75% ETP acid reduction</div>'
+            f'<p class="tier-desc">'
+            f'Bolt-on membrane caustic recovery skid for HCUF/CCUF loops—reclaiming active NaOH permeate '
+            f'and cutting ETP neutralization acid consumption by ~75%.'
+            f'</p>'
             f'</div>',
             unsafe_allow_html=True
         )
 
     with p2:
-        st.markdown('<div class="section-hdr">Request Audit, Pilot LOI, or Workspace Access Key</div>', unsafe_allow_html=True)
-        st.caption("Select your deployment tier and preferred billing currency. Formal USD (ACH/Wire) or NGN corporate invoices and Plant Access Keys are issued within 24 hours.")
-        with st.form("pilot_request_form", clear_on_submit=True):
-            facility = st.text_input("Facility / Plant Name")
-            contact = st.text_input("Work Email")
-            selected_tier = st.selectbox(
-                "Deployment Tier",
-                [
-                    "Design-Partner 30-Day Shadow Audit (Waived w/ LOI)",
-                    f"Tier 1 — Paid 30-Day Shadow Audit ({p_audit})",
-                    f"Tier 2 — Plant SaaS License ({p_saas} or 25% Shared-Savings)",
-                    "Tier 3 — Phase 2 Nanofiltration Skid CapEx / EaaS"
-                ]
-            )
-            notes = st.text_area("CIP Loop Details / Historian Format (Optional)", height=95)
-            submitted = st.form_submit_button("Submit Commercial Request", type="primary", use_container_width=True)
-
-            if submitted:
-                if not facility.strip() or not contact.strip():
-                    st.warning("Please enter both your Facility Name and Work Email.")
-                else:
-                    payload = {
-                        "facility": facility.strip(),
-                        "email": contact.strip(),
-                        "tier": selected_tier,
-                        "currency": currency,
-                        "notes": notes.strip()
-                    }
-                    try:
-                        resp = requests.post(FORMSPREE_ENDPOINT, json=payload, timeout=8)
-                        if resp.status_code in (200, 201):
-                            st.success("Request logged. Our engineering desk will issue your formal invoice/LOI and Plant Access Key within 24 hours.")
-                        else:
-                            st.info("Request recorded locally. Email engineering@hydropulse.io for immediate key provisioning.")
-                    except Exception:
-                        st.info("Request recorded locally. Email engineering@hydropulse.io for immediate key provisioning.")
-
-    st.markdown(
-        '<div class="site-footer">'
-        '<span>&copy; 2026 HydroPulse Process Technologies &bull; Read-Only Industrial CIP Analytics</span>'
-        '<span>Commercial Settlement: USD (US ACH / Wire) &amp; NGN (Corporate Bank Transfer)</span>'
-        '</div>',
-        unsafe_allow_html=True
-    )
+        st.markdown('<div class="section-hdr">Request Shadow Audit / Plant Access Key</div>', unsafe_allow_html=True)
+        with st.form("pilot_request_form"):
+            req_name = st.text_input("Full Name & Role", placeholder="e.g., Chinedu Okafor — QA / Utilities Manager")
+            req_company = st.text_input("Company & Plant Location", placeholder="e.g., Lagos / Ogun Manufacturing Plant")
+            req_email = st.text_input
