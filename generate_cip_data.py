@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 
 np.random.seed(42)
 
+
 def generate_factory_cip_logs(num_cycles=300):
     # Calibrated to Real Diversey / Guinness Nigeria Brewery CIP Validation Regimes
     # Includes both global sanitary labels and Diversey circuit codes (HCF, HCUF, CCF, CCUF, AF, AUF)
@@ -41,6 +42,12 @@ def generate_factory_cip_logs(num_cycles=300):
         is_hot = circuit["id"].startswith("H")
         wash_temp_c = round(np.random.uniform(76.0, 83.0), 1) if is_hot else round(np.random.uniform(25.0, 35.0), 1)
 
+        # Simulate occasional spray-ball clogging (~3.5% of cycles) causing elevated supply backpressure
+        is_spray_ball_fouled = (np.random.rand() < 0.035)
+        base_supply_bar = 3.2 if is_hot else 2.8
+        supply_pressure_bar = round(base_supply_bar + (1.35 if is_spray_ball_fouled else np.random.normal(0, 0.08)), 2)
+        return_pressure_bar = round(1.15 + np.random.normal(0, 0.05), 2)
+
         # Physics-based TACT score
         temp_factor = (wash_temp_c / 75.0) if is_hot else 0.72
         tact_score = (caustic_wash_min * actual_chem_pct * temp_factor) / soil["soil_factor"]
@@ -69,7 +76,6 @@ def generate_factory_cip_logs(num_cycles=300):
         c_0 = actual_chem_pct * 38.0
 
         for minute in range(0, final_rinse_min + 1):
-            # Drops cleanly after 7-10 mins of turbulent flush, revealing 5-9 mins of wasted over-rinsing
             dead_leg_tail = 0.25 * (actual_chem_pct / 2.0) * np.exp(-0.32 * minute)
             cond = c_base + (c_0 - c_base) * np.exp(-0.68 * minute) + dead_leg_tail + np.random.normal(0, 0.015)
             cond = max(c_base, round(cond, 3))
@@ -80,7 +86,9 @@ def generate_factory_cip_logs(num_cycles=300):
                 "minute_elapsed": minute,
                 "return_conductivity_mScm": cond,
                 "return_temp_c": round(max(26.0, wash_temp_c - minute * 2.8), 1),
-                "flow_rate_m3h": circuit["flow_m3h"]
+                "flow_rate_m3h": circuit["flow_rate_m3h"],
+                "supply_pressure_bar": round(supply_pressure_bar + np.random.normal(0, 0.03), 2),
+                "return_pressure_bar": round(return_pressure_bar + np.random.normal(0, 0.02), 2)
             })
 
     df_ts = pd.DataFrame(timeseries_rows)
@@ -89,6 +97,7 @@ def generate_factory_cip_logs(num_cycles=300):
     df_ts.to_csv("cip_timeseries_logs.csv", index=False)
     df_val.to_csv("cip_batch_validation.csv", index=False)
     print(f"SUCCESS: Generated {num_cycles} Brewery CIP cycles calibrated to HCF/HCUF/CCF/CCUF/AF/AUF!")
+
 
 if __name__ == "__main__":
     generate_factory_cip_logs(300)
