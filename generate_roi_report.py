@@ -1,6 +1,6 @@
 import pandas as pd
 from datetime import datetime
-from cip_shadow_audit import run_shadow_audit
+from cip_shadow_audit import run_shadow_audit, compute_span_metrics
 
 
 def build_executive_report(
@@ -8,16 +8,21 @@ def build_executive_report(
     water_cost_usd_m3=3.50,
     caustic_cost_usd_kg=1.80,
     downtime_value_usd_hr=250.0,
-    fx_ngn=1550.0
+    fx_ngn=1550.0,
+    default_cycles_per_day=4.0
 ):
     df = run_shadow_audit(
         clean_cond_threshold=0.75,
         water_cost_usd_m3=water_cost_usd_m3,
         caustic_cost_usd_kg=caustic_cost_usd_kg,
-        downtime_value_usd_hr=downtime_value_usd_hr
+        downtime_value_usd_hr=downtime_value_usd_hr,
+        write_csv=True
     )
 
-    total_cycles = len(df)
+    span = compute_span_metrics(df, default_cycles_per_day=default_cycles_per_day)
+    total_cycles = span["n_cycles"]
+    span_days = max(0.25, float(span["span_days"]))
+
     water_m3 = float(df["saved_water_m3"].sum())
     caustic_kg = float(df["saved_caustic_kg"].sum())
     hours_unlocked = float(df["total_saved_min"].sum() / 60.0)
@@ -25,26 +30,25 @@ def build_executive_report(
     water_usd = water_m3 * water_cost_usd_m3
     caustic_usd = caustic_kg * caustic_cost_usd_kg
     capacity_usd = hours_unlocked * downtime_value_usd_hr
-    total_usd = water_usd + caustic_usd + capacity_usd
-    annualized_usd = total_usd * 6.0  # Assuming 300 cycles = ~60 days of multi-line operation
+    window_usd = water_usd + caustic_usd + capacity_usd
 
-    swab_failures = int((df["predicted_opt_atp_rlu"] > 16.0).sum()) if "predicted_opt_atp_rlu" in df.columns else 0
+    daily_usd = window_usd / span_days
+    monthly_usd = daily_usd * 30.0
+    annualized_usd = daily_usd * 365.0
+
+    swab_failures = int((df["predicted_opt_atp_rlu"] > 16.0).sum())
     swab_status_label = "Zero Failed Swabs (ATP &le; 16)" if swab_failures == 0 else f"{swab_failures} Borderline Swabs Flagged"
-    anomalies_flagged = int((df["equipment_health_flag"] != "NORMAL").sum()) if "equipment_health_flag" in df.columns else 0
+    anomalies_flagged = int((df["equipment_health_flag"] != "NORMAL").sum())
 
-    target_col = "target_chem_pct" if "target_chem_pct" in df.columns else "caustic_dosed_pct"
-    target_agg = "first" if "target_chem_pct" in df.columns else "min"
-
-    # Circuit-level summary
-    circuit_summary = df.groupby("vessel_name").agg(
+    circuit_summary = df.groupby("vessel_name", as_index=False).agg(
         cycles=("cycle_id", "count"),
-        target_chem_pct=(target_col, target_agg),
+        target_chem_pct=("target_chem_pct", "first"),
         avg_chem_pct=("caustic_dosed_pct", "mean"),
         peak_chem_pct=("caustic_dosed_pct", "max"),
         caustic_saved_kg=("saved_caustic_kg", "sum"),
         water_saved_m3=("saved_water_m3", "sum"),
         mins_saved=("total_saved_min", "sum")
-    ).reset_index()
+    )
 
     circuit_summary["drift_delta"] = circuit_summary["peak_chem_pct"] - circuit_summary["target_chem_pct"]
     worst_circuit = circuit_summary.sort_values("drift_delta", ascending=False).iloc[0]
@@ -92,24 +96,24 @@ def build_executive_report(
 
 <div class="header">
   <h1>💧 HydroPulse — Closed-Loop CIP Shadow Audit Report</h1>
-  <p><strong>Facility Scope:</strong> {plant_name} | <strong>Cycles Audited:</strong> {total_cycles} | <strong>Date:</strong> {datetime.now().strftime('%B %d, %Y')}</p>
+  <p><strong>Facility Scope:</strong> {plant_name} | <strong>Scope:</strong> {span['window_label']} | <strong>Date:</strong> {datetime.now().strftime('%B %d, %Y')}</p>
 </div>
 
 <div class="kpi-grid">
   <div class="kpi">
-    <div class="lbl">60-Day Savings Found</div>
-    <div class="val">${total_usd:,.0f}</div>
-    <div class="sub">₦{total_usd * fx_ngn:,.0f} | ~${annualized_usd:,.0f}/yr</div>
+    <div class="lbl">30-Day Projected Savings</div>
+    <div class="val">${monthly_usd:,.0f}</div>
+    <div class="sub">₦{monthly_usd * fx_ngn:,.0f}/mo | ~${annualized_usd:,.0f}/yr</div>
   </div>
   <div class="kpi">
-    <div class="lbl">Chemical Saved</div>
-    <div class="val">{caustic_kg:,.0f} kg</div>
-    <div class="sub">Value: ${caustic_usd:,.0f}</div>
+    <div class="lbl">Chemical Saved (Window)</div>
+    <div class="val">{caustic_kg:,.1f} kg</div>
+    <div class="sub">Value: ${caustic_usd:,.0f} (${(caustic_usd/span_days)*30:,.0f}/mo)</div>
   </div>
   <div class="kpi">
     <div class="lbl">Treated Water Saved</div>
     <div class="val">{water_m3:,.1f} m³</div>
-    <div class="sub">Value: ${water_usd:,.0f}</div>
+    <div class="sub">Value: ${water_usd:,.0f} (${(water_usd/span_days)*30:,.0f}/mo)</div>
   </div>
   <div class="kpi">
     <div class="lbl">Tank Time Unlocked</div>
@@ -119,7 +123,7 @@ def build_executive_report(
 </div>
 
 <div class="callout">
-  <strong>Executive Engineering Finding:</strong> Rigid PLC timers and uncompensated chemical dosing caused <strong>{worst_circuit['vessel_name']}</strong> concentrations to drift up to <strong>{worst_circuit['peak_chem_pct']:.2f}%</strong> (vs. the <strong>{worst_circuit['target_chem_pct']:.2f}%</strong> sanitary target) while extending final water rinses an average of <strong>{avg_rinse_overrun:.1f} minutes</strong> past exponential conductivity stabilization ({anomalies_flagged} spray-ball/HX drift alerts flagged). HydroPulse’s 3-module TACT Physics-AI engine reclaims <strong>${total_usd:,.2f}</strong> per {total_cycles} cycles with a monotonic 3&sigma; hygiene guardrail keeping predicted ATP swabs &le; 16 RLU (well below the 20 RLU QA limit).
+  <strong>Executive Engineering Finding:</strong> Rigid PLC timers and uncompensated chemical dosing caused <strong>{worst_circuit['vessel_name']}</strong> concentrations to drift up to <strong>{worst_circuit['peak_chem_pct']:.2f}%</strong> (vs. the <strong>{worst_circuit['target_chem_pct']:.2f}%</strong> sanitary target) while extending final water rinses an average of <strong>{avg_rinse_overrun:.1f} minutes</strong> past exponential conductivity stabilization ({anomalies_flagged} spray-ball/HX drift alerts flagged). HydroPulse’s 3-module TACT Physics-AI engine reclaims <strong>${window_usd:,.2f}</strong> across the observed window (<strong>${annualized_usd:,.0f}/yr</strong> annualized) with a monotonic 3&sigma; hygiene guardrail keeping predicted ATP swabs &le; 16 RLU (well below the 20 RLU QA limit).
 </div>
 
 <h2>1. Circuit-by-Circuit Optimization Breakdown</h2>
