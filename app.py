@@ -850,9 +850,9 @@ with tab_phase2:
     with p1:
         st.markdown('<div class="section-hdr">Commercial Deployment Tiers (USD ACH/Wire & Localized NGN)</div>', unsafe_allow_html=True)
 
-        p_audit = "₦950,000" if currency == "NGN (₦)" else "$2,500"
-        p_saas = "₦1,250,000/mo" if currency == "NGN (₦)" else "$1,950/mo"
-        p_skid = "₦65,000,000" if currency == "NGN (₦)" else "$85,000"
+       p_audit = "₦950,000" if currency == "NGN (₦)" else "$1,500"
+       p_saas = "₦1,500,000/mo" if currency == "NGN (₦)" else "$1,950/mo"
+       p_skid = "₦65,000,000" if currency == "NGN (₦)" else "$85,000"
 
         st.markdown(
             f'<div class="tier-card featured">'
