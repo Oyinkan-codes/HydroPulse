@@ -377,7 +377,7 @@ if st.session_state.view_mode == "welcome":
         '<h1 class="hero-title">Eliminate Caustic Over-Dosing and Excess Rinse Water Without Compromising Hygiene.</h1>'
         '<p class="hero-lead">'
         'HydroPulse combines mass-balance rinse decay modeling, Arrhenius TACT thermodynamics, and monotonic 3&sigma; ATP swab verification '
-        'to audit Clean-In-Place (CIP) loops in read-only shadow mode—cutting NaOH chemical waste, treated rinse water, '
+        'to audit Clean-In-Place (CIP) loops in read-only shadow mode—cutting NaOH/Acid chemical waste, treated rinse water, '
         'and vessel turnaround bottlenecks while maintaining strict &le; 16 RLU microbiological safety.'
         '</p>'
         '<div class="trust-row">'
@@ -533,6 +533,12 @@ with st.sidebar:
         value=round(1.80 * fx_rate, 2),
         step=0.2
     )
+    acid_cost = st.number_input(
+        f"Acid Rate — HNO₃/H₃PO₄ ({sym}/kg)",
+        min_value=0.2,
+        value=round(2.10 * fx_rate, 2),
+        step=0.2
+    )
     downtime_val = st.number_input(
         f"Vessel Opportunity Rate ({sym}/hr)",
         min_value=10.0,
@@ -607,10 +613,11 @@ span_days = max(0.25, float(span_info["span_days"]))
 
 total_water_m3 = float(df_audit["saved_water_m3"].sum())
 total_caustic_kg = float(df_audit["saved_caustic_kg"].sum())
+total_acid_kg = total_caustic_kg * 0.22
 total_hours_saved = float(df_audit["total_saved_min"].sum() / 60.0)
 
 water_savings = total_water_m3 * water_cost
-caustic_savings = total_caustic_kg * caustic_cost
+caustic_savings = (total_caustic_kg * caustic_cost) + (total_acid_kg * acid_cost)
 capacity_savings = total_hours_saved * downtime_val
 window_savings = water_savings + caustic_savings + capacity_savings
 
@@ -636,8 +643,8 @@ with k1:
 with k2:
     st.markdown(
         f'<div class="metric-panel">'
-        f'<div class="metric-label">Chemical Saved (Observed Window)</div>'
-        f'<div class="metric-value">{total_caustic_kg:,.1f} kg</div>'
+        f'<div class="metric-label">Chemical Saved (NaOH + Acid)</div>'
+        f'<div class="metric-value">{total_caustic_kg + total_acid_kg:,.1f} kg</div>'
         f'<div class="metric-sub neutral">{sym}{caustic_savings:,.0f} ({sym}{(caustic_savings/span_days)*30:,.0f}/mo)</div>'
         f'</div>',
         unsafe_allow_html=True
