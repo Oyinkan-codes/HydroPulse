@@ -61,7 +61,6 @@ def _fit_rinse_decay(group: pd.DataFrame, vol_m3: float, flow_m3h: float, clean_
 
         optimal_rinse_min = int(np.clip(np.ceil(t_opt), 1, actual_rinse_min))
     except Exception:
-        # Fallback to empirical threshold crossing if telemetry is non-monotonic
         k_decay = np.nan
         clean_mins = group[group["return_conductivity_mScm"] <= clean_cond_threshold]["minute_elapsed"]
         optimal_rinse_min = int(clean_mins.min()) if len(clean_mins) > 0 else int(actual_rinse_min)
@@ -89,12 +88,10 @@ def _compute_tact_features(df: pd.DataFrame) -> pd.DataFrame:
     temp_k = out["wash_temp_c"] + 273.15
     arrhenius_rate = np.exp(-EA_OVER_R_KELVIN * ((1.0 / temp_k) - (1.0 / T_REF_KELVIN)))
 
-    # Integrated thermal-chemical work over caustic circulation duration (min * %w/v * Arrhenius factor)
     out["arrhenius_tact_integral"] = (
         out["caustic_dosed_pct"] * arrhenius_rate * out["caustic_duration_min"]
     )
 
-    # Pipe velocity v = Q / A (m/s) and turbulent shear work above 1.5 m/s threshold
     velocity_ms = (out["flow_rate_m3h"] / 3600.0) / PIPE_AREA_M2
     out["pipe_velocity_ms"] = np.round(velocity_ms, 2)
     out["turbulent_shear_integral"] = (
@@ -108,7 +105,6 @@ def _detect_hydraulic_thermal_anomalies(df_val: pd.DataFrame, df_ts: pd.DataFram
     Module 3: Detects clogged spray balls (Q / sqrt(dP)) and heat-exchanger fouling (dT = T_supply - T_return)
     using per-circuit robust median absolute deviation (MAD) z-scores.
     """
-    # Compute cycle-level return temperature and pressure metrics from time-series logs
     agg_dict = {"return_temp_c": ["mean", "max"], "flow_rate_m3h": "mean"}
     has_pressure = {"supply_pressure_bar", "return_pressure_bar"}.issubset(df_ts.columns)
     if has_pressure:
@@ -126,7 +122,6 @@ def _detect_hydraulic_thermal_anomalies(df_val: pd.DataFrame, df_ts: pd.DataFram
         delta_p = np.maximum(0.05, merged["supply_pressure_bar_mean"] - merged["return_pressure_bar_mean"])
         merged["hydraulic_flow_coeff"] = (merged["flow_rate_m3h"] / np.sqrt(delta_p)).round(3)
     else:
-        # Proxy flow-to-thermal-transfer index when differential pressure sensors are absent from CSV
         merged["hydraulic_flow_coeff"] = (
             merged["flow_rate_m3h"] / np.maximum(1.0, merged["thermal_drop_dt_c"].abs() + 1.0)
         ).round(3)
@@ -141,7 +136,7 @@ def _detect_hydraulic_thermal_anomalies(df_val: pd.DataFrame, df_ts: pd.DataFram
 
         for idx, row in group.iterrows():
             z_dt = abs(row["thermal_drop_dt_c"] - med_dt) / (1.4826 * mad_dt)
-            z_cv = (med_cv - row["hydraulic_flow_coeff"]) / (1.4826 * mad_cv)  # Drop in Q/sqrt(dP) = clog
+            z_cv = (med_cv - row["hydraulic_flow_coeff"]) / (1.4826 * mad_cv)
             if has_pressure and z_cv > 3.0:
                 anomaly_flags.append((idx, "SPRAY_BALL_CLOG_RISK"))
             elif z_dt > 3.2:
@@ -207,7 +202,6 @@ def run_shadow_audit(
         "soil_code"
     ]
 
-    # Monotonic constraints: increasing TACT integral, shear, time, or conc. must monotonically reduce ATP
     monotonic_cst = [-1, -1, -1, -1, -1, 0, 1]
 
     gbdt_model = HistGradientBoostingRegressor(
@@ -221,7 +215,6 @@ def run_shadow_audit(
     y_train = df_audit["atp_swab_rlu"].to_numpy(dtype=float)
     gbdt_model.fit(X_train, y_train)
 
-    # Calibrate 1-sigma model residual uncertainty to enforce strict 3-sigma QA safety margin
     train_preds = gbdt_model.predict(X_train)
     residual_sigma = float(np.std(y_train - train_preds))
     safety_ceiling_rlu = min(16.0, ATP_PASS_LIMIT_RLU - 3.0 * residual_sigma)
@@ -239,8 +232,6 @@ def run_shadow_audit(
         arrh_factor = np.exp(-EA_OVER_R_KELVIN * ((1.0 / temp_k) - (1.0 / T_REF_KELVIN)))
         shear_per_min = max(0.0, float(row["pipe_velocity_ms"]) - MIN_TURBULENT_VEL_MS)
 
-        # Jointly optimize (wash_duration_min, caustic_conc_pct) under 3-sigma ATP safety constraint
-        min_safe_conc = min(orig_conc, target_conc)
         min_safe_min = orig_min * 0.70
 
         def _predict_atp(cand_min: float, cand_conc: float) -> float:
@@ -257,18 +248,12 @@ def run_shadow_audit(
             ]])
             return float(gbdt_model.predict(x_vec)[0])
 
-        # Step A: Lock optimal caustic setpoint (eliminating uncompensated dosing overshoot if safe)
+        # Step A: Eliminate uncompensated chemical overshoot down to circuit target_chem_pct if 3-sigma safe
         best_conc = orig_conc
         if orig_conc > target_conc and _predict_atp(orig_min, target_conc) <= safety_ceiling_rlu:
             best_conc = target_conc
 
-        # Step B: Minimize wash duration via bounded continuous/integer search under 3-sigma ATP ceiling
-        res_opt = minimize(
-            lambda x: x[0],
-            x0=[orig_min],
-            bounds=[(min_safe_min, orig_min)],
-            method="Powell"
-        )
+        # Step B: Minimize wash duration under 3-sigma ATP safety ceiling
         best_wash_min = int(orig_min)
         for cand_m in range(int(np.ceil(min_safe_min)), int(orig_min) + 1):
             if _predict_atp(float(cand_m), best_conc) <= safety_ceiling_rlu:
@@ -277,7 +262,6 @@ def run_shadow_audit(
 
         final_pred_atp = round(_predict_atp(float(best_wash_min), best_conc), 2)
 
-        # Mass-balance chemical savings: concentration overshoot eliminated + makeup savings from shorter loop
         conc_drop_pct = max(0.0, orig_conc - best_conc)
         time_trim_ratio = max(0.0, (orig_min - best_wash_min) / max(orig_min, 1.0))
         caustic_kg_saved = (
