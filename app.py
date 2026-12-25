@@ -1,9 +1,10 @@
+import io
 import streamlit as st
 import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
 import requests
-from cip_shadow_audit import run_shadow_audit
+from cip_shadow_audit import run_shadow_audit, compute_span_metrics
 
 # --- LIVE LEAD CAPTURE ENDPOINT ---
 FORMSPREE_ENDPOINT = "https://formspree.io/f/mljneboz"
@@ -15,18 +16,23 @@ st.set_page_config(
     initial_sidebar_state="collapsed"
 )
 
-# --- SESSION STATE INITIALIZATION ---
+# --- SESSION STATE INITIALIZATION (ISOLATED PER VISITOR SESSION) ---
 if "view_mode" not in st.session_state:
-    st.session_state.view_mode = "welcome"  # "welcome" or "workspace"
+    st.session_state.view_mode = "welcome"
 if "is_authenticated" not in st.session_state:
     st.session_state.is_authenticated = False
 if "client_profile" not in st.session_state:
     st.session_state.client_profile = "Unlicensed Sandbox Preview"
 if "active_key" not in st.session_state:
     st.session_state.active_key = ""
+if "session_val_bytes" not in st.session_state:
+    st.session_state.session_val_bytes = None
+if "session_ts_bytes" not in st.session_state:
+    st.session_state.session_ts_bytes = None
+if "session_dataset_label" not in st.session_state:
+    st.session_state.session_dataset_label = "Default Benchmark Dataset"
 
 
-# --- HELPER: VALIDATE CLIENT WORKSPACE KEY ---
 def validate_access_key(raw_key: str):
     cleaned = raw_key.strip().upper()
     if not cleaned:
@@ -69,7 +75,6 @@ header[data-testid="stHeader"] {background: rgba(248, 250, 252, 0.85);}
     border-right: 1px solid #e2e8f0;
 }
 
-/* Top Navigation Bar */
 .nav-header {
     background: #ffffff;
     border: 1px solid #e2e8f0;
@@ -135,7 +140,6 @@ header[data-testid="stHeader"] {background: rgba(248, 250, 252, 0.85);}
     font-weight: 600;
 }
 
-/* Enterprise Hero Card */
 .hero-card {
     background: #ffffff;
     border: 1px solid #e2e8f0;
@@ -183,7 +187,6 @@ header[data-testid="stHeader"] {background: rgba(248, 250, 252, 0.85);}
     color: #475569;
 }
 
-/* Panels & Cards */
 .metric-panel {
     background: #ffffff;
     border: 1px solid #e2e8f0;
@@ -357,7 +360,7 @@ st.markdown(
     f'<div class="nav-brand"><span class="brand-mark">HP</span> HYDROPULSE INDUSTRIAL TELEMETRY</div>'
     f'<div class="nav-badges">'
     f'{status_badge}'
-    f'<span class="badge-pill">PIML-TACT v3.0</span>'
+    f'<span class="badge-pill">PIML-TACT v3.1</span>'
     f'<span class="badge-pill">3&sigma; ATP GUARDRAIL &le; 16 RLU</span>'
     f'</div>'
     f'</div>',
@@ -380,7 +383,7 @@ if st.session_state.view_mode == "welcome":
         '<div class="trust-row">'
         '<span>&#10003; ZERO PLC WRITE ACCESS (READ-ONLY CSV / SCADA)</span>'
         '<span>&#10003; HACCP &amp; 3&sigma; ATP SWAB GUARDRAIL LOCKED</span>'
-        '<span>&#10003; USD &amp; NGN COMMERCIAL SETTLEMENT</span>'
+        '<span>&#10003; SCALES FROM 1-CIP SAMPLE TO MULTI-SITE HISTORIAN</span>'
         '</div>'
         '</div>',
         unsafe_allow_html=True
@@ -393,8 +396,8 @@ if st.session_state.view_mode == "welcome":
             '<div class="auth-card">'
             '<div class="section-hdr" style="font-size: 16px;">Client Workspace Sign-In</div>'
             '<p style="font-size: 13px; color: #475569; margin-bottom: 14px;">'
-            'Enter your provisioned Plant Access Key to unlock custom SCADA/PLC CSV ingestion, '
-            'full 300+ cycle audit registers, and downloadable QA engineering reports.'
+            'Enter your provisioned Plant Access Key to unlock custom SCADA/PLC CSV ingestion '
+            '(1-day sample or multi-month logs), full audit registers, and downloadable QA reports.'
             '</p>'
             '</div>',
             unsafe_allow_html=True
@@ -422,7 +425,7 @@ if st.session_state.view_mode == "welcome":
             '<div class="sandbox-card">'
             '<div class="section-hdr" style="font-size: 16px;">Interactive Evaluation Sandbox</div>'
             '<p style="font-size: 13px; color: #475569; margin-bottom: 14px;">'
-            'Explore HydroPulse on a calibrated 300-cycle brewery benchmark dataset (HCF, HCUF, CCF, CCUF, AF, AUF). '
+            'Explore HydroPulse on calibrated brewery CIP telemetry (HCF, HCUF, CCF, CCUF, AF, AUF). '
             'Test utility rates in USD or NGN, inspect exponential conductivity decay curves, and request a 30-day Shadow Audit.'
             '</p>'
             '</div>',
@@ -439,7 +442,7 @@ if st.session_state.view_mode == "welcome":
         st.markdown(
             '<div class="metric-panel">'
             '<div class="metric-label">Step 1 — Read-Only Shadow Audit</div>'
-            '<div class="metric-value" style="font-size: 20px;">30-Day CSV Diagnostic</div>'
+            '<div class="metric-value" style="font-size: 20px;">1-Day to 30-Day CSV Audit</div>'
             '<div class="metric-sub neutral">Zero hardware or downtime required</div>'
             '</div>',
             unsafe_allow_html=True
@@ -473,7 +476,7 @@ if st.session_state.view_mode == "welcome":
     st.stop()
 
 # ==============================================================================
-# VIEW 2: TELEMETRY WORKSPACE (SANDBOX OR LICENSED CLIENT MODE)
+# VIEW 2: TELEMETRY WORKSPACE (ISOLATED IN-MEMORY SESSION PROCESSING)
 # ==============================================================================
 with st.sidebar:
     if st.button("← Back to Product Overview", use_container_width=True):
@@ -486,6 +489,8 @@ with st.sidebar:
             st.session_state.is_authenticated = False
             st.session_state.client_profile = "Unlicensed Sandbox Preview"
             st.session_state.active_key = ""
+            st.session_state.session_val_bytes = None
+            st.session_state.session_ts_bytes = None
             st.session_state.view_mode = "welcome"
             st.rerun()
     else:
@@ -535,85 +540,105 @@ with st.sidebar:
         step=25.0
     )
 
+    default_cadence = st.number_input(
+        "Plant CIP Cadence (cycles/day for 1-CIP samples)",
+        min_value=1.0,
+        max_value=48.0,
+        value=4.0,
+        step=1.0
+    )
+
     st.divider()
-    st.markdown("**Historian CSV Ingestion**")
+    st.markdown("**Historian CSV Ingestion (In-Memory)**")
     if st.session_state.is_authenticated:
         uploaded_val = st.file_uploader("Batch Validation Log (.csv)", type=["csv"])
         uploaded_ts = st.file_uploader("Time-Series Conductivity (.csv)", type=["csv"])
+        if uploaded_val is not None:
+            st.session_state.session_val_bytes = uploaded_val.getvalue()
+            st.session_state.session_dataset_label = uploaded_val.name
+        if uploaded_ts is not None:
+            st.session_state.session_ts_bytes = uploaded_ts.getvalue()
+        if st.session_state.session_val_bytes is not None:
+            if st.button("Reset to Default Benchmark CSV", use_container_width=True):
+                st.session_state.session_val_bytes = None
+                st.session_state.session_ts_bytes = None
+                st.session_state.session_dataset_label = "Default Benchmark Dataset"
+                st.rerun()
     else:
-        uploaded_val = None
-        uploaded_ts = None
         st.caption("🔒 Custom SCADA/PLC CSV upload requires an active Shadow Audit or Plant SaaS key.")
-
-# --- DATA LOADING & CACHED AUDIT ENGINE ---
-if st.session_state.is_authenticated and uploaded_val is not None:
-    uploaded_val.seek(0)
-    pd.read_csv(uploaded_val).to_csv("cip_batch_validation.csv", index=False)
-if st.session_state.is_authenticated and uploaded_ts is not None:
-    uploaded_ts.seek(0)
-    pd.read_csv(uploaded_ts).to_csv("cip_timeseries_logs.csv", index=False)
 
 
 @st.cache_data
-def get_cached_audit(cond_cutoff, w_cost, c_cost, d_val, val_sig, ts_sig):
-    return run_shadow_audit(
+def run_in_memory_audit(cond_cutoff, w_cost, c_cost, d_val, val_bytes, ts_bytes):
+    df_val_in = pd.read_csv(io.BytesIO(val_bytes)) if val_bytes is not None else pd.read_csv("cip_batch_validation.csv")
+    df_ts_in = pd.read_csv(io.BytesIO(ts_bytes)) if ts_bytes is not None else pd.read_csv("cip_timeseries_logs.csv")
+    df_res = run_shadow_audit(
+        df_ts_override=df_ts_in,
+        df_val_override=df_val_in,
         clean_cond_threshold=cond_cutoff,
         water_cost_usd_m3=w_cost,
         caustic_cost_usd_kg=c_cost,
-        downtime_value_usd_hr=d_val
+        downtime_value_usd_hr=d_val,
+        write_csv=False
     )
+    return df_res, df_ts_in
 
 
-df_audit = get_cached_audit(
-    clean_cond_cutoff,
-    water_cost / fx_rate,
-    caustic_cost / fx_rate,
-    downtime_val / fx_rate,
-    uploaded_val.name if uploaded_val else "default_val",
-    uploaded_ts.name if uploaded_ts else "default_ts"
-)
-df_ts = pd.read_csv("cip_timeseries_logs.csv")
+try:
+    active_val_bytes = st.session_state.session_val_bytes if st.session_state.is_authenticated else None
+    active_ts_bytes = st.session_state.session_ts_bytes if st.session_state.is_authenticated else None
 
-total_cycles = len(df_audit)
-total_water_m3 = float(df_audit["saved_water_m3"].sum()) if "saved_water_m3" in df_audit.columns else 0.0
-total_caustic_kg = float(df_audit["saved_caustic_kg"].sum()) if "saved_caustic_kg" in df_audit.columns else 0.0
-total_hours_saved = float(df_audit["total_saved_min"].sum() / 60.0) if "total_saved_min" in df_audit.columns else 0.0
+    df_audit, df_ts = run_in_memory_audit(
+        clean_cond_cutoff,
+        water_cost / fx_rate,
+        caustic_cost / fx_rate,
+        downtime_val / fx_rate,
+        active_val_bytes,
+        active_ts_bytes
+    )
+except Exception as e:
+    st.error(f"CSV Parsing Notice: Please verify required columns (`cycle_id`, `caustic_dosed_pct`, `wash_temp_c`). Details: {e}")
+    st.stop()
+
+# --- DYNAMIC TIMESTAMP-SPAN & FINANCIAL PROJECTION ---
+span_info = compute_span_metrics(df_audit, default_cycles_per_day=float(default_cadence))
+total_cycles = span_info["n_cycles"]
+span_days = max(0.25, float(span_info["span_days"]))
+
+total_water_m3 = float(df_audit["saved_water_m3"].sum())
+total_caustic_kg = float(df_audit["saved_caustic_kg"].sum())
+total_hours_saved = float(df_audit["total_saved_min"].sum() / 60.0)
 
 water_savings = total_water_m3 * water_cost
 caustic_savings = total_caustic_kg * caustic_cost
 capacity_savings = total_hours_saved * downtime_val
-total_savings = water_savings + caustic_savings + capacity_savings
-annualized_savings = total_savings * 6.0
+window_savings = water_savings + caustic_savings + capacity_savings
 
-# --- DYNAMIC TELEMETRY METRICS ---
-swab_fail_count = (
-    int((df_audit["predicted_opt_atp_rlu"] > 16.0).sum())
-    if "predicted_opt_atp_rlu" in df_audit.columns
-    else int((df_audit["atp_swab_rlu"] > 16.0).sum())
-)
-anomaly_count = (
-    int((df_audit["equipment_health_flag"] != "NORMAL").sum())
-    if "equipment_health_flag" in df_audit.columns
-    else 0
-)
+daily_savings = window_savings / span_days
+monthly_savings = daily_savings * 30.0
+annualized_savings = daily_savings * 365.0
+per_cycle_savings = window_savings / max(1, total_cycles)
 
-# --- KPI STRIP ---
+swab_fail_count = int((df_audit["predicted_opt_atp_rlu"] > 16.0).sum())
+anomaly_count = int((df_audit["equipment_health_flag"] != "NORMAL").sum())
+
+# --- KPI STRIP (SCALES CLEANLY FOR 1 CIP, 2 DAYS, OR 365 DAYS) ---
 k1, k2, k3, k4 = st.columns(4)
 with k1:
     st.markdown(
         f'<div class="metric-panel">'
-        f'<div class="metric-label">60-Day Identified Savings</div>'
-        f'<div class="metric-value">{sym}{total_savings:,.0f}</div>'
-        f'<div class="metric-sub">~{sym}{annualized_savings:,.0f} / yr annualized</div>'
+        f'<div class="metric-label">30-Day Projected Savings ({span_info["window_label"]})</div>'
+        f'<div class="metric-value">{sym}{monthly_savings:,.0f}</div>'
+        f'<div class="metric-sub">~{sym}{annualized_savings:,.0f} / yr ({sym}{per_cycle_savings:,.1f}/cycle)</div>'
         f'</div>',
         unsafe_allow_html=True
     )
 with k2:
     st.markdown(
         f'<div class="metric-panel">'
-        f'<div class="metric-label">Chemical Saved (NaOH / Acid)</div>'
-        f'<div class="metric-value">{total_caustic_kg:,.0f} kg</div>'
-        f'<div class="metric-sub neutral">{sym}{caustic_savings:,.0f} chemical reduction</div>'
+        f'<div class="metric-label">Chemical Saved (Observed Window)</div>'
+        f'<div class="metric-value">{total_caustic_kg:,.1f} kg</div>'
+        f'<div class="metric-sub neutral">{sym}{caustic_savings:,.0f} ({sym}{(caustic_savings/span_days)*30:,.0f}/mo)</div>'
         f'</div>',
         unsafe_allow_html=True
     )
@@ -622,7 +647,7 @@ with k3:
         f'<div class="metric-panel">'
         f'<div class="metric-label">Treated Rinse Water Saved</div>'
         f'<div class="metric-value">{total_water_m3:,.1f} m&sup3;</div>'
-        f'<div class="metric-sub neutral">{sym}{water_savings:,.0f} water &amp; effluent</div>'
+        f'<div class="metric-sub neutral">{sym}{water_savings:,.0f} ({sym}{(water_savings/span_days)*30:,.0f}/mo)</div>'
         f'</div>',
         unsafe_allow_html=True
     )
@@ -648,27 +673,24 @@ tab_exec, tab_audit, tab_phase2 = st.tabs([
 # TAB 1: CIRCUIT OVERVIEW
 # ==============================================================================
 with tab_exec:
-    target_col = "target_chem_pct" if "target_chem_pct" in df_audit.columns else "caustic_dosed_pct"
-    target_agg = "first" if "target_chem_pct" in df_audit.columns else "min"
-
-    circuit_df = df_audit.groupby("vessel_name").agg(
+    circuit_df = df_audit.groupby("vessel_name", as_index=False).agg(
         Cycles=("cycle_id", "count"),
-        Target_Pct=(target_col, target_agg),
+        Target_Pct=("target_chem_pct", "first"),
         Avg_Dosed_Pct=("caustic_dosed_pct", "mean"),
         Peak_Dosed_Pct=("caustic_dosed_pct", "max"),
         Caustic_Saved_kg=("saved_caustic_kg", "sum"),
         Water_Saved_m3=("saved_water_m3", "sum"),
         Hours_Unlocked=("total_saved_min", lambda x: x.sum() / 60.0)
-    ).reset_index()
+    )
 
-    # Dynamically identify worst chemical-drift circuit from active dataset
     circuit_df["Drift_Delta"] = circuit_df["Peak_Dosed_Pct"] - circuit_df["Target_Pct"]
     worst_row = circuit_df.sort_values("Drift_Delta", ascending=False).iloc[0]
-    avg_rinse_saved = float(df_audit["saved_rinse_min"].mean()) if "saved_rinse_min" in df_audit.columns else 6.0
+    avg_rinse_saved = float(df_audit["saved_rinse_min"].mean())
+    engine_label = str(df_audit["piml_engine_mode"].iloc[0])
 
     st.markdown(
         f'<div class="eng-strip">'
-        f'<strong>Audit Summary:</strong> Uncompensated dosing and sensor fouling drive <strong>{worst_row["vessel_name"]}</strong> '
+        f'<strong>Audit Summary ({engine_label}):</strong> Uncompensated dosing drives <strong>{worst_row["vessel_name"]}</strong> '
         f'concentrations up to <strong>{worst_row["Peak_Dosed_Pct"]:.2f}%</strong> against a <strong>{worst_row["Target_Pct"]:.2f}%</strong> sanitary setpoint, '
         f'while fixed PLC timers extend final water rinses an average of <strong>{avg_rinse_saved:.1f} minutes</strong> past exponential conductivity stabilization '
         f'({anomaly_count} hydraulic/HX drift alerts flagged).'
@@ -692,7 +714,7 @@ with tab_exec:
         st.plotly_chart(fig_drift, use_container_width=True)
 
     with col_right:
-        st.markdown('<div class="section-hdr">Savings Attribution by Cost Driver</div>', unsafe_allow_html=True)
+        st.markdown('<div class="section-hdr">Savings Attribution by Cost Driver (Observed Window)</div>', unsafe_allow_html=True)
         bar_df = pd.DataFrame({
             "Driver": ["Vessel Capacity", "Chemical (NaOH/Acid)", "Rinse Water"],
             "Savings": [capacity_savings, caustic_savings, water_savings]
@@ -705,7 +727,7 @@ with tab_exec:
         fig_attr.update_layout(
             template="plotly_white", paper_bgcolor="#ffffff", plot_bgcolor="#ffffff",
             height=350, margin=dict(l=16, r=24, t=24, b=32),
-            xaxis=dict(title=f"60-Day Savings ({sym})", gridcolor="#f1f5f9"), yaxis=dict(autorange="reversed")
+            xaxis=dict(title=f"Observed Window Savings ({sym})", gridcolor="#f1f5f9"), yaxis=dict(autorange="reversed")
         )
         st.plotly_chart(fig_attr, use_container_width=True)
 
@@ -732,7 +754,7 @@ with tab_exec:
         st.markdown(
             '<div class="lock-banner">'
             '<strong>🔒 Full Audit Export &amp; Custom Plant CSV Upload Locked:</strong> '
-            'You are viewing the public 300-cycle sandbox. Request a 30-day Shadow Audit or Pilot LOI under '
+            'You are viewing the public sandbox. Request a 30-day Shadow Audit or Pilot LOI under '
             '<strong>Commercial Licensing &amp; Pilot</strong> to receive your Plant Access Key.'
             '</div>',
             unsafe_allow_html=True
@@ -743,25 +765,22 @@ with tab_exec:
 # ==============================================================================
 with tab_audit:
     st.markdown('<div class="section-hdr">Single-Cycle Final Rinse Decay & Endpoint Trigger</div>', unsafe_allow_html=True)
-    available_cycles = df_audit["cycle_id"].tolist() if st.session_state.is_authenticated else df_audit["cycle_id"].head(15).tolist()
+    all_cycles = df_audit["cycle_id"].tolist()
+    available_cycles = all_cycles if st.session_state.is_authenticated else all_cycles[:15]
 
     c_sel1, c_sel2 = st.columns([1, 2.1])
     with c_sel1:
         selected_cycle = st.selectbox("Batch Cycle ID", available_cycles, index=0)
-        if not st.session_state.is_authenticated:
-            st.caption("Sandbox preview shows first 15 cycles. Licensed workspace unlocks all 300+ plant cycles.")
+        if not st.session_state.is_authenticated and len(all_cycles) > 15:
+            st.caption(f"Sandbox preview shows first 15 of {len(all_cycles)} cycles. Licensed workspace unlocks all plant cycles.")
 
         cycle_meta = df_audit[df_audit["cycle_id"] == selected_cycle].iloc[0]
-        cycle_ts = df_ts[df_ts["cycle_id"] == selected_cycle].copy()
+        cycle_ts = df_ts[df_ts["cycle_id"] == selected_cycle].copy() if "cycle_id" in df_ts.columns else pd.DataFrame()
 
-        opt_rinse_min = (
-            int(cycle_meta["optimal_rinse_min"])
-            if "optimal_rinse_min" in cycle_meta
-            else int(cycle_meta["final_rinse_duration_min"])
-        )
+        opt_rinse_min = int(cycle_meta["optimal_rinse_min"])
         rinse_saved_min = max(0, int(cycle_meta["final_rinse_duration_min"]) - opt_rinse_min)
-        decay_k_str = f" (k={cycle_meta['decay_rate_k']})" if "decay_rate_k" in cycle_meta and pd.notna(cycle_meta["decay_rate_k"]) else ""
-        health_str = str(cycle_meta["equipment_health_flag"]) if "equipment_health_flag" in cycle_meta else "NORMAL"
+        decay_k_str = f" (k={cycle_meta['decay_rate_k']})" if pd.notna(cycle_meta.get("decay_rate_k", np.nan)) else ""
+        health_str = str(cycle_meta.get("equipment_health_flag", "NORMAL"))
 
         meta_table = pd.DataFrame({
             "Parameter": ["Circuit", "Soil Load", "Wash Regime", "PLC Rinse Timer", "Optimal Endpoint", "3σ ATP Guardrail", "Equipment Health"],
@@ -779,11 +798,23 @@ with tab_audit:
 
     with c_sel2:
         fig_cond = go.Figure()
-        fig_cond.add_trace(go.Scatter(
-            x=cycle_ts["minute_elapsed"], y=cycle_ts["return_conductivity_mScm"],
-            mode="lines+markers", name="Return Conductivity (mS/cm)",
-            line=dict(color="#0f172a", width=2.2), marker=dict(size=5, color="#1d4ed8")
-        ))
+        if not cycle_ts.empty and {"minute_elapsed", "return_conductivity_mScm"}.issubset(cycle_ts.columns):
+            fig_cond.add_trace(go.Scatter(
+                x=cycle_ts["minute_elapsed"], y=cycle_ts["return_conductivity_mScm"],
+                mode="lines+markers", name="Return Conductivity (mS/cm)",
+                line=dict(color="#0f172a", width=2.2), marker=dict(size=5, color="#1d4ed8")
+            ))
+        else:
+            # Synthesize visual curve if user uploaded batch CSV without time-series rows
+            t_grid = np.arange(0, int(cycle_meta["final_rinse_duration_min"]) + 1)
+            c0 = float(cycle_meta["caustic_dosed_pct"]) * 38.0
+            c_grid = np.maximum(0.45, 0.45 + (c0 - 0.45) * np.exp(-0.68 * t_grid))
+            fig_cond.add_trace(go.Scatter(
+                x=t_grid, y=c_grid,
+                mode="lines+markers", name="Modeled Decay Curve (mS/cm)",
+                line=dict(color="#0f172a", width=2.2), marker=dict(size=5, color="#1d4ed8")
+            ))
+
         fig_cond.add_hline(y=clean_cond_cutoff, line_dash="dash", line_color="#10b981", annotation_text=f"Cutoff ({clean_cond_cutoff} mS/cm)", annotation_position="top right")
         fig_cond.add_vline(x=opt_rinse_min, line_dash="dot", line_color="#1d4ed8", annotation_text="PIML Endpoint", annotation_position="top left")
         fig_cond.update_layout(
@@ -807,7 +838,8 @@ with tab_audit:
         st.dataframe(df_audit[display_cols], use_container_width=True, hide_index=True)
     else:
         st.dataframe(df_audit[display_cols].head(10), use_container_width=True, hide_index=True)
-        st.caption("Showing 10 of 300 cycles in Sandbox Preview. Sign in with a licensed Plant Access Key to inspect the full register.")
+        if len(df_audit) > 10:
+            st.caption(f"Showing 10 of {len(df_audit)} cycles in Sandbox Preview. Sign in with a licensed Plant Access Key to inspect the full register.")
 
 # ==============================================================================
 # TAB 3: COMMERCIAL LICENSING & PILOT
@@ -857,7 +889,7 @@ with tab_phase2:
 
         st.markdown('<div class="section-hdr" style="margin-top: 16px;">Phase 2 Membrane Recovery Simulator</div>', unsafe_allow_html=True)
         recovery_rate = st.slider("Membrane Permeate Recovery Rate (%)", 65, 90, 82)
-        annual_spent_caustic_kg = total_caustic_kg * 6.0 * 2.4
+        annual_spent_caustic_kg = (total_caustic_kg / span_days) * 365.0 * 2.4
         reclaimed_skid_kg = annual_spent_caustic_kg * (recovery_rate / 100.0)
         reclaimed_skid_val = reclaimed_skid_kg * caustic_cost
 
